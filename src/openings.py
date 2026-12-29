@@ -1,3 +1,8 @@
+import sys
+from datetime import timedelta
+from shutil import get_terminal_size
+from time import monotonic
+
 import chess
 import chess.pgn
 
@@ -64,6 +69,28 @@ class Openings(Node):
         database.write(self.toString())
         database.close()
     
+def printProgress(added, scanned, target, elapsed, final=False):
+    percent = 100 * added // target if target > 0 else 100
+    filled = percent // 5
+    bar = "#" * filled + "-" * (20 - filled)
+
+    if final:
+        status = "EOF" if added < target else "ETA 0:00:00"
+    elif added:
+        remaining = round(elapsed * (target - added) / added)
+        status = f"ETA {timedelta(seconds=remaining)}"
+    else:
+        status = "ETA --:--:--"
+
+    line = f"[{bar}] {percent:3}% {added}/{target} added, {scanned} read, {status}"
+    if sys.stdout.isatty():
+        width = get_terminal_size().columns - 1
+        if len(line) > width:
+            line = f"{percent}% {status} ({added}/{target})"
+        print("\r" + line[:width].ljust(width), end="\n" if final else "", flush=True)
+    else:
+        print(line)
+
 eloThreshold = 1600 # minimum elo of players of the games
 timeThreshold = 0 # minimum time control of the games
 probThreshold = 0.1 # how often a move has to be played in a position to be considered
@@ -76,7 +103,15 @@ filePath = "D:/Coding/Lichess games/lichess_games_may_2017.pgn"
 # loop through given amount of games in given file
 games = open(filePath)
 totalGames = 0
-while (game := chess.pgn.read_game(games)) != None and openings.games < gamesCount:
+start = monotonic()
+while openings.games < gamesCount:
+    # Report by games read so progress stays visible even when filters skip games.
+    if totalGames % 100 == 0:
+        printProgress(openings.games, totalGames, gamesCount, monotonic() - start)
+
+    game = chess.pgn.read_game(games)
+    if game is None:
+        break
     totalGames += 1
 
     # get elo and time control from pgn
@@ -110,12 +145,8 @@ while (game := chess.pgn.read_game(games)) != None and openings.games < gamesCou
         node.games += 1
         ply += 1  
 
-    # print current progress every 100 games
-    if openings.games % 100 == 0:
-        print("Games added: " + str(openings.games))
-        print("Total games: " + str(totalGames))
-
 games.close()
+printProgress(openings.games, totalGames, gamesCount, monotonic() - start, final=True)
 
 # adjust game threshold to obtain different opening trees
 for i in range(1, 101):
